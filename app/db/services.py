@@ -1,6 +1,9 @@
-from database import supabase
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from app.db.client import supabase
+
+VENTANA_HORAS = 24
+
 
 def obtener_servicios_texto() -> str:
     response = (
@@ -23,14 +26,8 @@ def obtener_servicios_texto() -> str:
     mensaje += "Escribí el *nombre* o *número* del servicio que querés reservar."
     return mensaje
 
-VENTANA_HORAS = 24
 
 def obtener_historial(telefono_cliente: str) -> list:
-    """
-    Devuelve el historial de mensajes vigente para este cliente.
-    Si no hay conversación previa, o pasaron más de 24 horas desde el último mensaje,
-    devuelve una lista vacía.
-    """
     response = (
         supabase.table("conversacion")
         .select("historial, ultima_actividad")
@@ -50,8 +47,9 @@ def obtener_historial(telefono_cliente: str) -> list:
 
     return fila["historial"]
 
+
 def guardar_historial(telefono_cliente: str, historial: list):
-    response = (
+    return (
         supabase.table("conversacion")
         .upsert({
             "telefono_cliente": telefono_cliente,
@@ -60,7 +58,7 @@ def guardar_historial(telefono_cliente: str, historial: list):
         })
         .execute()
     )
-    return response
+
 
 def obtener_horarios_texto() -> str:
     response = (
@@ -83,7 +81,22 @@ def obtener_horarios_texto() -> str:
 
     return mensaje
 
-def consultar_disponibilidad(servicio: str, fecha: str) -> list[str]:
+
+def consultar_disponibilidad(servicio: str, fecha: str) -> dict:
+    fecha_dt = datetime.strptime(fecha, "%Y-%m-%d")
+    inicio_dia = fecha_dt.replace(hour=0, minute=0, second=0)
+    fin_dia = fecha_dt + timedelta(days=1)
+
+    resp_bloqueo = (
+        supabase.table("bloqueo_horario")
+        .select("motivo")
+        .lt("fecha_hora_inicio", fin_dia.isoformat())
+        .gt("fecha_hora_fin", inicio_dia.isoformat())
+        .execute()
+    )
+    if resp_bloqueo.data:
+        return {"abierto": False, "motivo": resp_bloqueo.data[0].get("motivo"), "horarios": []}
+
     resp_servicio = (
         supabase.table("servicio")
         .select("duracion_minutos")
@@ -95,10 +108,7 @@ def consultar_disponibilidad(servicio: str, fecha: str) -> list[str]:
         return {"abierto": True, "horarios": []}
 
     duracion = resp_servicio.data[0]["duracion_minutos"]
-
-    fecha_dt = datetime.strptime(fecha, "%Y-%m-%d")
-    dia_semana_python = fecha_dt.weekday() 
-    dia_semana_db = (dia_semana_python + 1) % 7
+    dia_semana_db = (fecha_dt.weekday() + 1) % 7
 
     resp_horario = (
         supabase.table("horario_atencion")
@@ -115,19 +125,21 @@ def consultar_disponibilidad(servicio: str, fecha: str) -> list[str]:
     resp_turnos = (
         supabase.table("turno")
         .select("fecha_hora_inicio, fecha_hora_fin")
-        .gte("fecha_hora_inicio", fecha_dt.isoformat())
-        .lt("fecha_hora_inicio", (fecha_dt + timedelta(days=1)).isoformat())
+        .gte("fecha_hora_inicio", inicio_dia.isoformat())
+        .lt("fecha_hora_inicio", fin_dia.isoformat())
         .eq("estado", "CONFIRMADO")
         .execute()
     )
-    ocupados = [
-        (
-            datetime.fromisoformat(t["fecha_hora_inicio"]).replace(tzinfo=None),
-            datetime.fromisoformat(t["fecha_hora_fin"]).replace(tzinfo=None),
-        )
-        for t in resp_turnos.data
-    ]
-    ocupados.sort(key=lambda t: t[0])
+    ocupados = sorted(
+        [
+            (
+                datetime.fromisoformat(t["fecha_hora_inicio"]).replace(tzinfo=None),
+                datetime.fromisoformat(t["fecha_hora_fin"]).replace(tzinfo=None),
+            )
+            for t in resp_turnos.data
+        ],
+        key=lambda t: t[0],
+    )
 
     slots_libres = []
     cursor = apertura
@@ -135,8 +147,10 @@ def consultar_disponibilidad(servicio: str, fecha: str) -> list[str]:
 
     while cursor + bloque <= cierre:
         fin_bloque = cursor + bloque
-        se_superpone = any(cursor < fin_ocupado and fin_bloque > inicio_ocupado for inicio_ocupado, fin_ocupado in ocupados)
-
+        se_superpone = any(
+            cursor < fin_ocupado and fin_bloque > inicio_ocupado
+            for inicio_ocupado, fin_ocupado in ocupados
+        )
         if not se_superpone:
             slots_libres.append(cursor.strftime("%H:%M"))
             cursor = fin_bloque
@@ -144,6 +158,7 @@ def consultar_disponibilidad(servicio: str, fecha: str) -> list[str]:
             cursor += timedelta(minutes=15)
 
     return {"abierto": True, "horarios": slots_libres}
+
 
 def crear_turno(servicio: str, fecha_hora: str, nombre_cliente: str, telefono_cliente: str) -> bool:
     resp_servicio = (
@@ -173,7 +188,8 @@ def crear_turno(servicio: str, fecha_hora: str, nombre_cliente: str, telefono_cl
 
     return True
 
-def bloquear_dia(fecha: str, motivo:str = "No especificado") -> bool:
+
+def bloquear_dia(fecha: str, motivo: str = "No especificado") -> bool:
     fecha_dt = datetime.strptime(fecha, "%Y-%m-%d")
     inicio = fecha_dt.replace(hour=0, minute=0, second=0)
     fin = fecha_dt.replace(hour=23, minute=59, second=59)
@@ -183,8 +199,8 @@ def bloquear_dia(fecha: str, motivo:str = "No especificado") -> bool:
         "fecha_hora_fin": fin.isoformat(),
         "motivo": motivo,
     }).execute()
-
     return True
+
 
 def desbloquear_dia(fecha: str) -> bool:
     fecha_dt = datetime.strptime(fecha, "%Y-%m-%d")
@@ -194,8 +210,8 @@ def desbloquear_dia(fecha: str) -> bool:
     supabase.table("bloqueo_horario").delete().gte(
         "fecha_hora_inicio", inicio_dia.isoformat()
     ).lte("fecha_hora_inicio", fin_dia.isoformat()).execute()
-
     return True
+
 
 def actualizar_precio(servicio: str, nuevo_precio: float) -> bool:
     resp = (
@@ -206,13 +222,14 @@ def actualizar_precio(servicio: str, nuevo_precio: float) -> bool:
     )
     return len(resp.data) > 0
 
+
 def ver_turnos(fecha: str, fecha_fin: Optional[str] = None) -> str:
     fecha_dt = datetime.strptime(fecha, "%Y-%m-%d")
-
-    if fecha_fin:
-        fecha_fin_dt = datetime.strptime(fecha_fin, "%Y-%m-%d") + timedelta(days=1)
-    else:
-        fecha_fin_dt = fecha_dt + timedelta(days=1)
+    fecha_fin_dt = (
+        datetime.strptime(fecha_fin, "%Y-%m-%d") + timedelta(days=1)
+        if fecha_fin
+        else fecha_dt + timedelta(days=1)
+    )
 
     response = (
         supabase.table("turno")

@@ -1,92 +1,111 @@
-# Bot de Turnos — LP Peluquería
+# Bot de Turnos - LP Peluquería
 
-Bot conversacional para WhatsApp (Meta Cloud API) desarrollado en Python con FastAPI, Gemini (`google-genai`) y Supabase, orientado a la consulta de servicios, verificación de disponibilidad, reserva de turnos y gestión básica por parte del dueño.
+Bot de WhatsApp para **LP Peluquería** desarrollado en Python con FastAPI, Gemini y Supabase. Permite que los clientes consulten servicios y reserven turnos por chat, y que el dueño gestione el negocio desde el mismo número.
 
 ## Objetivo
 
-Automatizar la atención de clientes para **LP Peluquería** mediante respuestas estructuradas con Gemini (usando esquemas Pydantic) y persistencia en Supabase, evitando que el modelo invente precios, horarios o turnos libres.
+Automatizar la atención por WhatsApp de la peluquería para responder consultas, mostrar horarios libres reales y registrar turnos sin intervención manual.
+
+En lugar de dejar que la IA invente precios u horarios, el bot consulta los datos reales en Supabase (servicios, horarios de atención, bloqueos y turnos ya confirmados) antes de responder.
 
 ## Alcance del sistema
 
-1. Webhook de WhatsApp (`GET /webhook` para verificación y `POST /webhook` para recepción asíncrona con `BackgroundTasks`)
-2. Enrutamiento diferenciado entre clientes y administrador (identificado por `NUMERO_BARBERO`)
-3. Generación de respuestas JSON tipadas con `RespuestaBot` y `RespuestaAdmin`
-4. Consulta dinámica de disponibilidad cruzando `servicio`, `horario_atencion` y `turno` confirmados
-5. Historial conversacional persistido en Supabase con ventana de vigencia de 24 horas
-6. Acciones administrativas por chat: bloquear/desbloquear días, actualizar precios de servicios y listar turnos
+1. Webhook de WhatsApp (`GET /webhook` para verificación y `POST /webhook` para recibir mensajes)
+2. Diferenciación automática entre mensajes de clientes y del dueño (`NUMERO_BARBERO`)
+3. Respuestas estructuradas con Gemini usando esquemas Pydantic (`RespuestaBot` y `RespuestaAdmin`)
+4. Consulta de disponibilidad cruzando servicios, horarios de atención, días bloqueados y turnos confirmados
+5. Historial de conversación guardado en Supabase con una vigencia de 24 horas
+6. Funciones administrativas por chat: bloquear/desbloquear días, cambiar precios y ver turnos
 
 ## Tecnologías
 
+- Base de datos: Supabase (PostgreSQL)
 - Backend: Python 3 + FastAPI + Uvicorn
 - Cliente HTTP asíncrono: `httpx`
-- IA / Structured Outputs: `google-genai` (`gemini-3.5-flash-lite`) + Pydantic
-- Base de datos: Supabase (`supabase-py`)
+- Inteligencia Artificial: Google Gemini (`google-genai`, modelo `gemini-3.5-flash-lite`)
+- Validación de datos: Pydantic
 - Configuración: `python-dotenv`
+- Pruebas: `pytest`
 
 ## Arquitectura (visión general)
 
-- **`main.py`** — expone `/webhook` y `/test-db`, envía mensajes a la Graph API de WhatsApp (`v22.0`) y despacha `procesar_mensaje` en segundo plano según sea cliente o admin.
-- **`gemini_ai.py`** — arma los system prompts con catálogo y horarios reales, crea sesiones de chat con historial y valida respuestas contra `RespuestaBot` o `RespuestaAdmin`. Si `necesita_disponibilidad` es `true`, consulta `consultar_disponibilidad` y hace una segunda pasada con el modelo.
-- **`services_db.py`** — encapsula las consultas y mutaciones sobre Supabase (`servicio`, `conversacion`, `horario_atencion`, `turno`, `bloqueo_horario`).
-- **`database.py`** — inicializa y valida el cliente de Supabase a partir de `.env`.
+El proyecto está organizado en módulos dentro de `app/`:
+
+1. **`app/main.py`** — punto de entrada de la API. Expone `/webhook` y `/test-db`, y despacha cada mensaje en segundo plano según sea cliente o administrador.
+2. **`app/config.py`** — carga las variables de entorno desde `.env` para que no haya claves ni teléfonos fijos en el código.
+3. **`app/db/`** — conexión con Supabase (`client.py`) y funciones para leer y modificar servicios, horarios, bloqueos, turnos e historial (`services.py`).
+4. **`app/ai/`** — esquemas de respuesta (`schemas.py`), instrucciones del sistema para clientes y dueño (`prompts.py`) y llamadas a Gemini (`service.py`).
+5. **`app/whatsapp/`** — envío de mensajes a la API de Meta y normalización de números argentinos (`client.py`).
 
 ## Modelo de datos
 
-Tablas utilizadas en Supabase:
+El sistema trabaja con 5 tablas en Supabase:
 
-- `servicio` — catálogo activo (`id`, `nombre`, `duracion_minutos`, `precio`, `activo`).
-- `horario_atencion` — franjas por `dia_semana`, `hora_apertura`, `hora_cierre` y `esta_abierto`.
-- `turno` — reservas con `servicio_id`, `fecha_hora_inicio`, `fecha_hora_fin`, `nombre_cliente`, `telefono_cliente` y `estado`.
-- `bloqueo_horario` — rangos bloqueados (`fecha_hora_inicio`, `fecha_hora_fin`, `motivo`).
-- `conversacion` — historial serializado por `telefono_cliente` y `ultima_actividad`.
+- `servicio` — catálogo de servicios activos (`id`, `nombre`, `duracion_minutos`, `precio`, `activo`).
+- `horario_atencion` — días y franjas en las que atiende la peluquería (`dia_semana`, `hora_apertura`, `hora_cierre`, `esta_abierto`).
+- `turno` — reservas confirmadas (`servicio_id`, `fecha_hora_inicio`, `fecha_hora_fin`, `nombre_cliente`, `telefono_cliente`, `estado`).
+- `bloqueo_horario` — días o rangos bloqueados por imprevistos o cierres (`fecha_hora_inicio`, `fecha_hora_fin`, `motivo`).
+- `conversacion` — historial de mensajes por cliente (`telefono_cliente`, `historial`, `ultima_actividad`).
 
 ## Cómo levantar el entorno
 
 ### 1. Variables de entorno
 
-Crear un archivo `.env` en la raíz del proyecto (no se versiona):
+Copiar `.env.example` a `.env` en la raíz del proyecto y completar con los valores reales:
 
-```env
-SUPABASE_URL=
-SUPABASE_KEY=
-GEMINI_API_KEY=
-WHATSAPP_VERIFY_TOKEN=
-WHATSAPP_API_TOKEN=
-WHATSAPP_PHONE_NUMBER_ID=
+```bash
+cp .env.example .env
 ```
 
-### 2. Entorno virtual y dependencias
+### 2. Instalar dependencias
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install fastapi uvicorn httpx pydantic python-dotenv supabase google-genai
+pip install -r requirements.txt
 ```
 
-### 3. Levantar el servidor
+### 3. Correr las pruebas
 
 ```bash
-uvicorn main:app --reload --port 8000
+pytest
 ```
 
-- Verificación de DB: `http://localhost:8000/test-db`
-- Webhook: `http://localhost:8000/webhook` (exponer con túnel HTTPS para Meta)
+### 4. Levantar el servidor
+
+```bash
+uvicorn app.main:app --reload --port 8000
+```
+
+- Prueba de conexión con la base de datos: `http://localhost:8000/test-db`
+- Webhook para WhatsApp: `http://localhost:8000/webhook`
+- Documentación interactiva (Swagger): `http://localhost:8000/docs`
 
 ## Estructura del proyecto
 
 ```text
 bot-turnos/
+├── app/
+│   ├── __init__.py
+│   ├── main.py
+│   ├── config.py
+│   ├── db/
+│   │   ├── __init__.py
+│   │   ├── client.py
+│   │   └── services.py
+│   ├── ai/
+│   │   ├── __init__.py
+│   │   ├── schemas.py
+│   │   ├── prompts.py
+│   │   └── service.py
+│   └── whatsapp/
+│       ├── __init__.py
+│       └── client.py
+├── tests/
+│   └── test_whatsapp.py
+├── .env.example
 ├── .gitignore
-├── README.md
-├── .env
-├── database.py
-├── gemini_ai.py
-├── main.py
-└── services_db.py
+├── pytest.ini
+├── requirements.txt
+└── README.md
 ```
-
-## Pendientes / observaciones técnicas
-
-- [ ] Mover `NUMERO_BARBERO` y `NUMERO_AUTORIZADO` a variables de entorno.
-- [ ] Revisar `consultar_disponibilidad` en `services_db.py` (la anotación indica `list[str]`, pero retorna un `dict` con `abierto` y `horarios`, y aún no filtra `bloqueo_horario`).
-- [ ] Agregar `requirements.txt` y `.env.example`.
