@@ -1,6 +1,6 @@
 # Bot de Turnos - LP Peluquería
 
-Bot de WhatsApp para **LP Peluquería** desarrollado en Python con FastAPI, Gemini y Supabase. Permite que los clientes consulten servicios y reserven turnos por chat, y que el dueño gestione el negocio desde el mismo número.
+Bot de WhatsApp desarrollado en Python con FastAPI, Gemini y Supabase. Permite que los clientes consulten servicios y reserven turnos por chat, y que el dueño gestione el negocio desde el mismo número.
 
 ## Objetivo
 
