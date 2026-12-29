@@ -37,3 +37,7 @@ jobs:
       # corremos las pruebas automatizadas
       - name: Ejecutar tests
         run: pytest
+
+      # comprobamos que la imagen Docker se pueda construir
+      - name: Construir imagen Docker
+        run: docker build -t bot-turnos .
