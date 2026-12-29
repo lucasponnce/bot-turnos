@@ -152,10 +152,11 @@ def consultar_disponibilidad(servicio: str, fecha: str) -> dict:
             for inicio_ocupado, fin_ocupado in ocupados
         )
         if not se_superpone:
+            # si el horario está libre, lo agregamos a los disponibles
             slots_libres.append(cursor.strftime("%H:%M"))
-            cursor = fin_bloque
-        else:
-            cursor += timedelta(minutes=15)
+        
+        # avanzamos siempre 15 minutos para evaluar el siguiente horario
+        cursor += timedelta(minutes=15)
 
     return {"abierto": True, "horarios": slots_libres}
 
