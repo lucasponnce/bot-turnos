@@ -1,35 +1,32 @@
+import operator
+
 class FakeQuery:
     # guarda la tabla y los datos que vamos a simular
     def __init__(self, tabla, datos):
         self.tabla = tabla
         self.datos = datos
+        self.filtros = [] # acá vamos a guardar los filtros de la consulta
 
-        # guardamos los filtros que se aplicarán al ejecutar la consulta
-        self.filtros = []
+    def _agregar_filtro(self, operador, columna, valor):
+        # guardamos el filtro para aplicarlo cuando se ejecute la consulta
+        self.filtros.append((operador, columna, valor))
+        return self
 
     # estos métodos simulan las consultas de Supabase, pero no aplican filtros
     def select(self, *args):
         return self
 
     def eq(self, columna, valor):
-        # guardamos la condición para aplicarla cuando se ejecute la consulta
-        self.filtros.append(("eq", columna, valor))
-        return self
+        return self._agregar_filtro("eq", columna, valor)
 
     def lt(self, columna, valor):
-        # guardamos la condición para aplicarla cuando se ejecute la consulta
-        self.filtros.append(("lt", columna, valor))
-        return self
+        return self._agregar_filtro("lt", columna, valor)
 
     def gt(self, columna, valor):
-        # guardamos la condición para aplicarla cuando se ejecute la consulta
-        self.filtros.append(("gt", columna, valor))
-        return self
+        return self._agregar_filtro("gt", columna, valor)
 
     def gte(self, columna, valor):
-        # guardamos la condición para aplicarla cuando se ejecute la consulta
-        self.filtros.append(("gte", columna, valor))
-        return self
+        return self._agregar_filtro("gte", columna, valor)
 
     def order(self, *args):
         return self
@@ -39,59 +36,30 @@ class FakeQuery:
         # empezamos con todos los registros de la tabla
         resultados = self.datos.copy()
 
+        # relacionamos cada operador con su función de comparación
+        operadores = {
+            "eq": operator.eq,
+            "lt": operator.lt,
+            "gt": operator.gt,
+            "gte": operator.ge
+        }
+
         # recorremos las condiciones que se agregaron a la consulta
         for operador, columna, valor in self.filtros:
-            # conservamos solo los registros que coinciden con el valor buscado
-            if operador == "eq":
-                # creamos una lista vacía para guardar los registros que coincidan
-                filtrados = []
+            # obtenemos la función correspondiente al operador actual
+            comparar = operadores[operador]
 
-                # recorremos todos los registros
-                for registro in resultados:
-                    # si el valor de la columna coincide, conservamos el registro
-                    if registro[columna] == valor:
-                        filtrados.append(registro)
+            # creamos una lista vacía para guardar los registros que coincidan
+            filtrados = []
 
-                # actualizamos los resultados con los registros filtrados
-                resultados = filtrados
+            # recorremos los registros y hacemos la comparación
+            for registro in resultados:
+                if comparar(registro[columna], valor):
+                    filtrados.append(registro)
 
-            elif operador == "lt":
-                # creamos una lista vacía para guardar los registros que coincidan
-                filtrados = []
+            # actualizamos los resultados con los registros filtrados
+            resultados = filtrados
 
-                # recorremos todos los registros
-                for registro in resultados:
-                    # si el valor de la columna es menor, conservamos el registro
-                    if registro[columna] < valor:
-                        filtrados.append(registro)
-
-                resultados = filtrados
-
-            elif operador == "gt":
-                # creamos una lista vacía para guardar los registros que coincidan
-                filtrados = []
-            
-                # recorremos todos los registros
-                for registro in resultados:
-                    # si el valor de la columna es mayor, conservamos el registro
-                    if registro[columna] > valor:
-                        filtrados.append(registro)
-            
-                resultados = filtrados
-
-            elif operador == "gte":
-                # creamos una lista vacía para guardar los registros que coincidan
-                filtrados = []
-                        
-                # recorremos todos los registros
-                for registro in resultados:
-                    # si el valor de la columna es mayor o igual, conservamos el registro
-                    if registro[columna] >= valor:
-                        filtrados.append(registro)
-                        
-                resultados = filtrados            
-
-        # devolvemos los registros después de aplicar todos los filtros
         return type("Response", (), {"data": resultados})()
 
 class FakeSupabase:
