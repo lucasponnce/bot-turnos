@@ -2,7 +2,7 @@ import traceback
 from fastapi import FastAPI, Request, HTTPException, Query, BackgroundTasks
 from fastapi.responses import PlainTextResponse
 
-from app.config import WHATSAPP_VERIFY_TOKEN, NUMERO_BARBERO, NUMERO_AUTORIZADO
+from app.config import WHATSAPP_VERIFY_TOKEN, NUMERO_BARBERO, NUMERO_AUTORIZADO, WHATSAPP_TEST_SENDER_ID
 from app.db.client import supabase
 from app.db.services import crear_turno, bloquear_dia, desbloquear_dia, actualizar_precio, ver_turnos
 from app.ai.service import generar_respuesta, generar_respuesta_admin
@@ -67,7 +67,7 @@ async def receive_message(request: Request, background_tasks: BackgroundTasks):
                         texto_recibido = msg.get("text", {}).get("body", "").lower()
                         print(f"Mensaje de {sender_id}: '{texto_recibido}'")
 
-                        destinatario = NUMERO_AUTORIZADO if sender_id == "16315551181" else sender_id
+                        destinatario = NUMERO_AUTORIZADO if sender_id == WHATSAPP_TEST_SENDER_ID else sender_id
                         background_tasks.add_task(procesar_mensaje, destinatario, texto_recibido, sender_id)
     except Exception:
         print("Error procesando webhook:")
